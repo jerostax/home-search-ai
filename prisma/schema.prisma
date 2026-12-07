@@ -1,0 +1,60 @@
+// Database schema. Migrations: `npx prisma migrate dev` (local/dev branch only).
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Listing {
+  id              Int                          @id @default(autoincrement())
+  title           String
+  description     String
+  price           Int
+  address         String
+  city            String
+  postalCode      String                       @map("postal_code")
+  squareMeters    Int                          @map("square_meters")
+  propertyType    PropertyType                 @map("property_type")
+  transactionType TransactionType              @map("transaction_type")
+  rooms           Int
+  bedrooms        Int
+  bathrooms       Int
+  energyClass     EnergyClass                  @map("energy_class")
+  hasBalcony      Boolean                      @map("has_balcony")
+  hasGarden       Boolean                      @map("has_garden")
+  hasParking      Boolean                      @map("has_parking")
+  hasPool         Boolean                      @map("has_pool")
+  hasElevator     Boolean                      @map("has_elevator")
+  embedding       Unsupported("vector(1024)")?
+  createdAt       DateTime                     @default(now()) @map("created_at")
+  updatedAt       DateTime                     @updatedAt @map("updated_at")
+
+  @@index([city, price])
+  // HNSW (vector_cosine_ops), created by hand in the migration SQL: declared here so Prisma does not drop it.
+  @@index([embedding], map: "listings_embedding_hnsw_idx")
+  @@map("listings")
+}
+
+enum PropertyType {
+  APARTMENT
+  HOUSE
+}
+
+enum TransactionType {
+  SALE
+  RENT
+}
+
+enum EnergyClass {
+  A
+  B
+  C
+  D
+  E
+  F
+  G
+}

@@ -1,6 +1,6 @@
 # 0003 — Voyage AI `voyage-3.5-lite` for embeddings
 
-Date: 2026-11-03 · Status: accepted
+Date: 2026-11-03 · Status: superseded by [0005](0005-voyage-4-lite.md) (model choice)
 
 ## Context
 Semantic search needs an embedding model. Anthropic does not offer one, so a second provider is required.

@@ -29,6 +29,8 @@ npm run dev
 
 Checks: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`.
 
+On Vercel, `vercel.json` runs `prisma migrate deploy` before the build: every deployment applies pending migrations to its own database (one Neon branch per preview, the main branch in production). A failed migration fails the deployment, so the previous one keeps serving.
+
 Data (needs `DATABASE_URL` and `VOYAGE_API_KEY`; use a development database branch):
 
 ```bash

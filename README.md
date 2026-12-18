@@ -29,5 +29,15 @@ npm run dev
 
 Checks: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`.
 
+Data (needs `DATABASE_URL` and `VOYAGE_API_KEY`; use a development database branch):
+
+```bash
+npx prisma migrate deploy                      # create the tables
+npx prisma db seed                             # load the 300 fictional listings
+npx tsx scripts/embed-listings.ts --dry-run    # listings and estimated tokens, no API call
+npx tsx scripts/embed-listings.ts              # embed listings that have no embedding yet
+npx tsx scripts/search-listings.ts '{"query":"lumineux et calme","city":"Lyon","maxPrice":400000}'
+```
+
 ## License
 MIT. All listings are fictional.

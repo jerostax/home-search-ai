@@ -11,3 +11,4 @@ One short file per technical decision: context, decision, options considered, co
 | [0005](0005-voyage-4-lite.md) | Switch embeddings to `voyage-4-lite` | 2026-12-18 |
 | [0006](0006-haiku-5-5-tool-loop.md) | Claude Haiku 5.5 and a hand-written tool-use loop | 2026-12-19 |
 | [0007](0007-ndjson-streaming-chat.md) | Streaming the agent to the UI as NDJSON events | 2026-12-19 |
+| [0008](0008-code-graded-evals-in-ci.md) | Code-graded evals in CI, with cost and latency | 2026-12-19 |

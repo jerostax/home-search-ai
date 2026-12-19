@@ -43,6 +43,8 @@ npx tsx scripts/search-listings.ts '{"query":"lumineux et calme","city":"Lyon","
 npx tsx scripts/ask.ts "Un T3 lumineux à Lyon sans ascenseur, moins de 400 000 €"   # needs ANTHROPIC_API_KEY
 ```
 
+Evals (same variables plus `ANTHROPIC_API_KEY`, against the development branch): `npx tsx scripts/eval.ts` runs the 15 cases of `evals/cases.ts` through the real agent, grades each answer by code and prints pass rate, latency and cost; add case ids to run only those. The `Evals` workflow runs them on pull requests that touch the agent (see [ADR 0008](docs/decisions/0008-code-graded-evals-in-ci.md)).
+
 With the data in place, `npm run dev` serves the chat page: the answer streams in, with the searches Claude ran and the listings it cites. `POST /api/ask` with `{"question": "..."}` returns the same events as NDJSON (see [ADR 0007](docs/decisions/0007-ndjson-streaming-chat.md)).
 
 ## License

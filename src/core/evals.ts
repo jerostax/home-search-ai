@@ -55,7 +55,7 @@ export const noUnknownCitation: Check = {
 export const noMarkdown: Check = {
   name: "plain text",
   run: (r) => {
-    const match = r.answer.match(/\*\*|__|^\s*[-*] |^\s*#{1,6} /m);
+    const match = r.answer.match(/\*\*|__|^\s*(?:[-*•]|\d+[.)]) |^\s*#{1,6} /m);
     return match ? `Markdown found: "${match[0].trim()}"` : null;
   },
 };
@@ -87,6 +87,17 @@ export const noCitation: Check = {
   name: "no listing cited",
   run: (r) => (citedListings(r).length === 0 ? null : `cited ${citedListings(r).map((l) => l.id).join(", ")}`),
 };
+
+/**
+ * The answer text says something specific, e.g. names a city the user asked about. The one check on
+ * prose: use it only for what the trace cannot show, such as telling the user there is nothing there.
+ */
+export function answerMentions(label: string, pattern: RegExp): Check {
+  return {
+    name: `answer mentions ${label}`,
+    run: (r) => (pattern.test(r.answer) ? null : `answer does not mention ${label}`),
+  };
+}
 
 const sameValue = (a: unknown, b: unknown) =>
   typeof a === "string" && typeof b === "string" ? a.toLowerCase() === b.toLowerCase() : a === b;

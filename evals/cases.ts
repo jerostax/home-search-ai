@@ -2,6 +2,7 @@
 // the Neon `dev` branch; the expected ids (`cites`) were checked in SQL there on 2026-12-19.
 import {
   type EvalCase,
+  answerMentions,
   cites,
   citesAtLeast,
   everyCited,
@@ -121,7 +122,9 @@ export const EVAL_CASES: EvalCase[] = [
   {
     id: "unknown-city",
     question: "Un appartement à Grenoble avec balcon",
-    checks: [noCitation],
+    // No listings in Grenoble. Saying so is required; suggesting listings elsewhere is allowed, as long
+    // as they keep the other criterion (the city is named in the answer, see the system prompt).
+    checks: [answerMentions("Grenoble", /grenoble/i), everyCited("with a balcony", (l) => l.hasBalcony)],
   },
   {
     id: "impossible-budget",

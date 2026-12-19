@@ -18,29 +18,61 @@ const AMENITY_COLUMNS: Record<Amenity, string> = {
 
 const positiveInt = z.number().int().positive();
 
+// Cities of the generated data set (data/listings.json). Listed in the `city` description so the LLM
+// spells them as stored; not an enum, so any other city simply returns no result.
+export const KNOWN_CITIES = ["Paris", "Lyon", "Marseille", "Toulouse", "Nice", "Nantes", "Bordeaux", "Lille"] as const;
+
+const AMENITY_LABELS: Record<Amenity, string> = {
+  hasBalcony: "a balcony",
+  hasGarden: "a garden",
+  hasParking: "a parking space",
+  hasPool: "a pool",
+  hasElevator: "an elevator",
+};
+
 /**
  * Hybrid search input. Exact criteria (price, rooms, amenities…) are SQL filters; `query` holds
  * the fuzzy part ("lumineux, calme, proche du métro"), ranked by embedding similarity. Validated
- * with Zod because, from step 3, the LLM fills it in.
+ * with Zod because, from step 3, the LLM fills it in: the `.describe()` texts become the tool's
+ * JSON Schema, so they are written for the model.
  */
 export const SearchParamsSchema = z
   .object({
-    query: z.string().trim().min(1).max(500).optional(),
-    city: z.string().trim().min(1).optional(),
-    transactionType: z.enum(TransactionType).optional(),
+    query: z
+      .string()
+      .trim()
+      .min(1)
+      .max(500)
+      .optional()
+      .describe(
+        "Fuzzy wishes only, in French, ranked by meaning (e.g. \"lumineux, calme, proche des transports\"). " +
+          "Never put numbers, cities, budgets or negations here (\"sans ascenseur\"): use the filters.",
+      ),
+    city: z
+      .string()
+      .trim()
+      .min(1)
+      .optional()
+      .describe(`City name. Listings exist only in: ${KNOWN_CITIES.join(", ")}.`),
+    transactionType: z.enum(TransactionType).optional().describe("SALE (buy) or RENT."),
     propertyType: z.enum(PropertyType).optional(),
-    minPrice: positiveInt.optional(),
-    maxPrice: positiveInt.optional(),
-    minRooms: positiveInt.optional(),
+    minPrice: positiveInt.optional().describe("Euros: total price for SALE, monthly rent for RENT."),
+    maxPrice: positiveInt.optional().describe("Euros: total price for SALE, monthly rent for RENT."),
+    minRooms: positiveInt.optional().describe("Main rooms, French \"pièces\" (a T3 has 3)."),
     maxRooms: positiveInt.optional(),
     minBedrooms: z.number().int().nonnegative().optional(),
     minSquareMeters: positiveInt.optional(),
     // true: must have it; false: must not have it; absent: no preference.
-    ...Object.fromEntries(AMENITIES.map((a) => [a, z.boolean().optional()])) as Record<
-      Amenity,
-      z.ZodOptional<z.ZodBoolean>
-    >,
-    limit: z.number().int().min(1).max(20).default(5),
+    ...Object.fromEntries(
+      AMENITIES.map((a) => [
+        a,
+        z
+          .boolean()
+          .optional()
+          .describe(`true: must have ${AMENITY_LABELS[a]}; false: must not; omit if the user does not say.`),
+      ]),
+    ) as Record<Amenity, z.ZodOptional<z.ZodBoolean>>,
+    limit: z.number().int().min(1).max(20).default(5).describe("Number of listings to return."),
   })
   .refine((p) => p.minPrice === undefined || p.maxPrice === undefined || p.minPrice <= p.maxPrice, {
     message: "minPrice must not exceed maxPrice",

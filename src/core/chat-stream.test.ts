@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createNdjsonParser, describeSearch, encodeEvent, formatPrice, splitCitations } from "./chat-stream";
+import { createNdjsonParser, describeSearch, describeSearchParts, encodeEvent, formatPrice, splitCitations } from "./chat-stream";
 
 // fr-FR number formatting uses narrow no-break spaces: compare with plain spaces.
 const plain = (s: string) => s.replace(/[\u202f\u00a0]/g, " ");
@@ -43,6 +43,15 @@ describe("describeSearch", () => {
 
   it("skips mistyped fields from the model and handles empty input", () => {
     expect(describeSearch({ city: 42, maxPrice: "cheap" })).toBe("toutes les annonces");
-    expect(describeSearch(null)).toBe("recherche");
+    expect(describeSearch(null)).toBe("toutes les annonces");
+  });
+
+  it("gives one part per criterion for the UI", () => {
+    expect(describeSearchParts({ city: "Bordeaux", transactionType: "RENT", hasGarden: true }).map(plain)).toEqual([
+      "Bordeaux",
+      "location",
+      "avec jardin",
+    ]);
+    expect(describeSearchParts("not an object")).toEqual([]);
   });
 });

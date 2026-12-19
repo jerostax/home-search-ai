@@ -65,12 +65,12 @@ const AMENITY_NAMES: Record<string, string> = {
 };
 
 /**
- * Human-readable summary of the search Claude ran, e.g. "Lyon · max 400 000 € · 3 pièces min ·
- * sans ascenseur · « lumineux »". The input comes from the model and is not validated yet when the
- * event is sent: unknown or mistyped fields are skipped.
+ * Criteria of the search Claude ran, one per part, e.g. ["Lyon", "max 400 000 €", "3 pièces min",
+ * "sans ascenseur", "« lumineux »"]. The input comes from the model and is not validated yet when
+ * the event is sent: unknown or mistyped fields are skipped. Empty when there is no criterion.
  */
-export function describeSearch(input: unknown): string {
-  if (typeof input !== "object" || input === null) return "recherche";
+export function describeSearchParts(input: unknown): string[] {
+  if (typeof input !== "object" || input === null) return [];
   const p = input as Record<string, unknown>;
   const num = (key: string) => (typeof p[key] === "number" ? (p[key] as number) : undefined);
   const parts: string[] = [];
@@ -93,5 +93,11 @@ export function describeSearch(input: unknown): string {
     if (p[key] === false) parts.push(`sans ${name}`);
   }
   if (typeof p.query === "string") parts.push(`« ${p.query} »`);
+  return parts;
+}
+
+/** The same criteria as one line, e.g. "Lyon · max 400 000 € · « lumineux »". */
+export function describeSearch(input: unknown): string {
+  const parts = describeSearchParts(input);
   return parts.length > 0 ? parts.join(" · ") : "toutes les annonces";
 }

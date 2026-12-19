@@ -9,6 +9,7 @@ import {
   formatReport,
   gradeCase,
   noCitation,
+  noFailedSearch,
   noMarkdown,
   noSearch,
   percentile,
@@ -153,6 +154,13 @@ describe("noMarkdown", () => {
 
   it("accepts plain text with hyphens and prices", () => {
     expect(noMarkdown.run(result({ answer: "Un T3 rez-de-chaussée - 380 000 € [#1]." }))).toBeNull();
+  });
+});
+
+describe("noFailedSearch", () => {
+  it("reports searches that threw as an infrastructure problem", () => {
+    expect(noFailedSearch.run(result())).toBeNull();
+    expect(noFailedSearch.run(result({ toolCalls: [call({ query: "calme" }, "failed")] }))).toMatch(/infrastructure/);
   });
 });
 

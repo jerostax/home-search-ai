@@ -60,8 +60,18 @@ export const noMarkdown: Check = {
   },
 };
 
+// A search that threw is an infrastructure problem (Voyage, database), not a model mistake: report
+// it as such, so a red run is not read as a regression of the agent.
+export const noFailedSearch: Check = {
+  name: "no failed search",
+  run: (r) => {
+    const failed = r.toolCalls.filter((c) => c.outcome === "failed").length;
+    return failed === 0 ? null : `${failed} search(es) threw (infrastructure, see the run log)`;
+  },
+};
+
 /** Applied to every case. */
-export const DEFAULT_CHECKS: Check[] = [answered, noUnknownCitation, noMarkdown];
+export const DEFAULT_CHECKS: Check[] = [answered, noUnknownCitation, noMarkdown, noFailedSearch];
 
 export const searched: Check = {
   name: "searched",

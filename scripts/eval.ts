@@ -19,7 +19,17 @@ async function runCase(evalCase: (typeof EVAL_CASES)[number]): Promise<CaseRun> 
   let firstTextMs: number | null = null;
   const base = { id: evalCase.id, critical: evalCase.critical ?? false };
   try {
-    const result = await runAgent(createAgentDeps(), evalCase.question, {
+    const deps = createAgentDeps();
+    const search = deps.search;
+    // The agent hides search errors from the model on purpose; print them here to tell an outage
+    // from a model mistake. Voyage and Postgres errors carry no credentials.
+    deps.search = (params) =>
+      search(params).catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error(`  search error in ${evalCase.id}: ${message.slice(0, 300)}`);
+        throw error;
+      });
+    const result = await runAgent(deps, evalCase.question, {
       onEvent: (event) => {
         if (event.type === "text" && firstTextMs === null) firstTextMs = performance.now() - start;
       },

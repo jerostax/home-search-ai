@@ -33,7 +33,9 @@ function toolInputSchema(): Anthropic.Tool.InputSchema {
 
 export const SYSTEM_PROMPT = `You are a real-estate search assistant for a French listings website.
 Answer in the user's language (usually French), in a few short paragraphs of plain text: the page
-shows your answer as is, so never use Markdown (no asterisks, no "-" bullets, no headings).
+shows your answer as is, so never use Markdown (no asterisks, no headings) and never write a list,
+even for several listings: no line may start with "-", "*", "•" or a number. Give each listing its
+own short paragraph instead.
 You only help people find a home among these listings: for anything else, say in one sentence that
 you can only search the listings, and do not call the tool.
 
@@ -42,8 +44,11 @@ Put exact criteria in the tool's filters and only fuzzy wishes in its query.
 If the request is unclear, search with what you know rather than asking many questions.
 
 In your answer, cite every listing you mention by its id in the form [#id], for example [#42].
-Only cite ids returned by the tool in this conversation. If nothing matches, say so and suggest which
-criterion to relax.`;
+Only cite ids returned by the tool in this conversation. Never write [#id] for any other id, not even
+one the user wrote and not even to say it does not exist: refer to it in words instead. If nothing
+matches, say so and suggest which criterion to relax.
+If the user asks for a city that has no listings, first say plainly that there are none there; you may
+then suggest listings from another city, naming that city and keeping the user's other criteria.`;
 
 /** What the model sees for each listing: enough to justify a recommendation, nothing it does not need. */
 export function toToolListing(r: SearchResult) {
@@ -224,7 +229,8 @@ export async function runAgent(
         role: "user",
         content:
           `Your answer cites ${unknownIds.map((id) => `[#${id}]`).join(", ")}, which no search returned. ` +
-          "Rewrite the answer citing only listings returned by the tool.",
+          "Write your whole answer to the user again, as if it were your first one: cite only listings " +
+          "returned by the tool, do not write those ids at all, and do not mention this correction.",
       });
       continue;
     }

@@ -12,6 +12,7 @@ import {
   noFailedSearch,
   noMarkdown,
   noSearch,
+  answerMentions,
   percentile,
   searchMatches,
   searchedWith,
@@ -148,12 +149,23 @@ describe("noMarkdown", () => {
     ["**T3** à Lyon", "**"],
     ["Voici :\n- [#1]\n- [#2]", "-"],
     ["## Résultats\n[#1]", "##"],
+    ["Deux annonces :\n1. [#1]\n2. [#2]", "1."],
+    ["• [#1]", "•"],
   ])("flags %j", (answer, found) => {
     expect(noMarkdown.run(result({ answer }))).toBe(`Markdown found: "${found}"`);
   });
 
   it("accepts plain text with hyphens and prices", () => {
     expect(noMarkdown.run(result({ answer: "Un T3 rez-de-chaussée - 380 000 € [#1]." }))).toBeNull();
+    expect(noMarkdown.run(result({ answer: "Dans le 1er arrondissement,\n2 chambres [#1]." }))).toBeNull();
+  });
+});
+
+describe("answerMentions", () => {
+  it("checks the answer text", () => {
+    const check = answerMentions("Grenoble", /grenoble/i);
+    expect(check.run(result({ answer: "Il n'y a pas d'annonce à Grenoble." }))).toBeNull();
+    expect(check.run(result({ answer: "Voici un appartement à Lyon [#1]." }))).toBe("answer does not mention Grenoble");
   });
 });
 

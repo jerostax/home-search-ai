@@ -1,0 +1,205 @@
+import type Anthropic from "@anthropic-ai/sdk";
+import { z } from "zod";
+import { AMENITIES, type SearchParams, SearchParamsSchema, type SearchResult } from "./search";
+
+// ADR 0006: the cheapest current model; evals (step 5) decide whether it is good enough.
+export const AGENT_MODEL = "claude-haiku-5-5";
+export const DEFAULT_MAX_TURNS = 5;
+// Room for adaptive thinking plus a short answer; non-streaming, so it stays well under SDK timeouts.
+const MAX_TOKENS = 16_000;
+const DESCRIPTION_PREVIEW_CHARS = 400;
+
+export const SEARCH_TOOL_NAME = "search_listings";
+
+/** The tool as Claude sees it: name, when to use it, and the JSON Schema generated from the Zod schema. */
+export const SEARCH_TOOL: Anthropic.Tool = {
+  name: SEARCH_TOOL_NAME,
+  description:
+    "Searches the real-estate listings database and returns matching listings with their id. " +
+    "Exact criteria (city, budget, rooms, surface, must-have or must-not-have amenities) go into the " +
+    "filter fields, which are applied exactly; only the fuzzy wishes (atmosphere, light, neighbourhood) go " +
+    "into `query`, which ranks results by meaning. A negation like \"sans ascenseur\" is hasElevator: false, " +
+    "never text in `query`. Call it again with relaxed filters if nothing matches.",
+  input_schema: toolInputSchema(),
+};
+
+function toolInputSchema(): Anthropic.Tool.InputSchema {
+  // io "input": fields with a default (limit) are optional for the caller. `$schema` is dropped,
+  // the API only needs the schema itself.
+  const schema: Record<string, unknown> = z.toJSONSchema(SearchParamsSchema, { io: "input" });
+  delete schema.$schema;
+  return { ...schema, type: "object" };
+}
+
+export const SYSTEM_PROMPT = `You are a real-estate search assistant for a French listings website.
+Answer in the user's language (usually French).
+
+Always use the ${SEARCH_TOOL_NAME} tool before recommending listings; never invent a listing or a detail.
+Put exact criteria in the tool's filters and only fuzzy wishes in its query.
+If the request is unclear, search with what you know rather than asking many questions.
+
+In your answer, cite every listing you mention by its id in the form [#id], for example [#42].
+Only cite ids returned by the tool in this conversation. If nothing matches, say so and suggest which
+criterion to relax.`;
+
+/** What the model sees for each listing: enough to justify a recommendation, nothing it does not need. */
+export function toToolListing(r: SearchResult) {
+  return {
+    id: r.id,
+    title: r.title,
+    city: r.city,
+    transactionType: r.transactionType,
+    propertyType: r.propertyType,
+    price: r.price,
+    rooms: r.rooms,
+    bedrooms: r.bedrooms,
+    squareMeters: r.squareMeters,
+    energyClass: r.energyClass,
+    amenities: AMENITIES.filter((a) => r[a]),
+    description: r.description.slice(0, DESCRIPTION_PREVIEW_CHARS),
+    similarity: r.similarity === null ? null : Number(r.similarity.toFixed(3)),
+  };
+}
+
+/** Listing ids cited as [#id] in the answer, in order of first appearance. */
+export function extractCitedIds(text: string): number[] {
+  const ids = [...text.matchAll(/\[#(\d+)\]/g)].map((m) => Number(m[1]));
+  return [...new Set(ids)];
+}
+
+export type ToolCallLog = {
+  input: unknown;
+  // ok: the search ran; invalid: Zod rejected the input; failed: the search threw.
+  outcome: "ok" | "invalid" | "failed" | "unknown_tool";
+  resultIds: number[];
+  error?: string;
+};
+
+export type AgentResult = {
+  // answered: final text; max_turns: the loop was cut; refused / truncated: stop_reason refusal / max_tokens.
+  status: "answered" | "max_turns" | "refused" | "truncated";
+  answer: string;
+  // Cited listings that a search really returned, in citation order.
+  listings: SearchResult[];
+  // Ids the answer cited that no search returned (guardrail: should be empty).
+  unknownIds: number[];
+  toolCalls: ToolCallLog[];
+  turns: number;
+  usage: { inputTokens: number; outputTokens: number };
+};
+
+export type AgentDeps = {
+  // Injected so tests use a fake client: pass `(params) => client.messages.create(params)`.
+  createMessage: (params: Anthropic.MessageCreateParamsNonStreaming) => Promise<Anthropic.Message>;
+  search: (params: SearchParams) => Promise<SearchResult[]>;
+};
+
+type ToolExecution = { result: Anthropic.ToolResultBlockParam; log: ToolCallLog; listings: SearchResult[] };
+
+/** Runs one tool_use block. Errors go back to the model as is_error results, never thrown. */
+export async function executeToolCall(deps: AgentDeps, block: Anthropic.ToolUseBlock): Promise<ToolExecution> {
+  const fail = (outcome: ToolCallLog["outcome"], error: string): ToolExecution => ({
+    result: { type: "tool_result", tool_use_id: block.id, content: error, is_error: true },
+    log: { input: block.input, outcome, resultIds: [], error },
+    listings: [],
+  });
+
+  if (block.name !== SEARCH_TOOL_NAME) return fail("unknown_tool", `Unknown tool "${block.name}".`);
+
+  // The API does not validate tool inputs: Zod does, and the model reads the error to fix its call.
+  const parsed = SearchParamsSchema.safeParse(block.input);
+  if (!parsed.success) return fail("invalid", `Invalid parameters:\n${z.prettifyError(parsed.error)}`);
+
+  try {
+    const listings = await deps.search(block.input as SearchParams);
+    return {
+      result: { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(listings.map(toToolListing)) },
+      log: { input: block.input, outcome: "ok", resultIds: listings.map((l) => l.id) },
+      listings,
+    };
+  } catch {
+    // The real error stays server-side; the model only needs to know it can retry or apologise.
+    return fail("failed", "The search failed. Try again once, or tell the user the search is unavailable.");
+  }
+}
+
+/**
+ * The tool-use loop: ask Claude, run the searches it requests, send back the results, until it
+ * answers or `maxTurns` requests have been made. Then checks that every cited id was returned by
+ * a search; if not, asks once for a corrected answer.
+ */
+export async function runAgent(
+  deps: AgentDeps,
+  question: string,
+  options: { maxTurns?: number } = {},
+): Promise<AgentResult> {
+  const maxTurns = options.maxTurns ?? DEFAULT_MAX_TURNS;
+  const messages: Anthropic.MessageParam[] = [{ role: "user", content: question }];
+  const seen = new Map<number, SearchResult>();
+  const toolCalls: ToolCallLog[] = [];
+  const usage = { inputTokens: 0, outputTokens: 0 };
+  let correctionAsked = false;
+  let answer = "";
+
+  const result = (status: AgentResult["status"], turns: number): AgentResult => {
+    const cited = extractCitedIds(answer);
+    return {
+      status,
+      answer,
+      listings: cited.flatMap((id) => seen.get(id) ?? []),
+      unknownIds: cited.filter((id) => !seen.has(id)),
+      toolCalls,
+      turns,
+      usage,
+    };
+  };
+
+  for (let turn = 1; turn <= maxTurns; turn++) {
+    const response = await deps.createMessage({
+      model: AGENT_MODEL,
+      max_tokens: MAX_TOKENS,
+      system: SYSTEM_PROMPT,
+      tools: [SEARCH_TOOL],
+      messages,
+    });
+    usage.inputTokens += response.usage.input_tokens;
+    usage.outputTokens += response.usage.output_tokens;
+    // The whole content goes back, thinking and tool_use blocks included: the API needs them next turn.
+    messages.push({ role: "assistant", content: response.content });
+    answer = response.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n").trim();
+
+    if (response.stop_reason === "refusal") return result("refused", turn);
+    // A cut-off response may hold a half-written tool input: never run it.
+    if (response.stop_reason === "max_tokens") return result("truncated", turn);
+
+    if (response.stop_reason === "tool_use") {
+      const toolResults: Anthropic.ToolResultBlockParam[] = [];
+      // Sequential on purpose: each search embeds its query, and Voyage's free tier allows 3 requests/min.
+      for (const block of response.content) {
+        if (block.type !== "tool_use") continue;
+        const execution = await executeToolCall(deps, block);
+        toolResults.push(execution.result);
+        toolCalls.push(execution.log);
+        for (const listing of execution.listings) seen.set(listing.id, listing);
+      }
+      // All results of one turn in a single user message, as the API expects.
+      messages.push({ role: "user", content: toolResults });
+      continue;
+    }
+
+    // Guardrail: an id no search returned is a hallucinated listing. One correction, then give up.
+    const unknownIds = extractCitedIds(answer).filter((id) => !seen.has(id));
+    if (unknownIds.length > 0 && !correctionAsked && turn < maxTurns) {
+      correctionAsked = true;
+      messages.push({
+        role: "user",
+        content:
+          `Your answer cites ${unknownIds.map((id) => `[#${id}]`).join(", ")}, which no search returned. ` +
+          "Rewrite the answer citing only listings returned by the tool.",
+      });
+      continue;
+    }
+    return result("answered", turn);
+  }
+  return result("max_turns", maxTurns);
+}

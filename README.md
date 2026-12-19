@@ -16,7 +16,8 @@ Next.js (TypeScript) on Vercel · Anthropic SDK · Voyage AI embeddings · Postg
 
 ## Project layout
 - `src/core/`: framework-agnostic AI core (pure, tested functions)
-- `src/app/`: Next.js UI and route handlers
+- `src/app/`: Next.js UI and the `/api/ask` route
+- `src/server/`: server-only wiring of the core to the real clients (Anthropic, Voyage, Prisma)
 - `docs/decisions/`: why each technical choice was made
 
 ## Getting started
@@ -39,7 +40,10 @@ npx prisma db seed                             # load the 300 fictional listings
 npx tsx scripts/embed-listings.ts --dry-run    # listings and estimated tokens, no API call
 npx tsx scripts/embed-listings.ts              # embed listings that have no embedding yet
 npx tsx scripts/search-listings.ts '{"query":"lumineux et calme","city":"Lyon","maxPrice":400000}'
+npx tsx scripts/ask.ts "Un T3 lumineux à Lyon sans ascenseur, moins de 400 000 €"   # needs ANTHROPIC_API_KEY
 ```
+
+With the data in place, `npm run dev` serves the chat page: the answer streams in, with the searches Claude ran and the listings it cites. `POST /api/ask` with `{"question": "..."}` returns the same events as NDJSON (see [ADR 0007](docs/decisions/0007-ndjson-streaming-chat.md)).
 
 ## License
 MIT. All listings are fictional.

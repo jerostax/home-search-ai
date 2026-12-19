@@ -5,7 +5,7 @@ import { AMENITIES, type SearchParams, SearchParamsSchema, type SearchResult } f
 // ADR 0006: the cheapest current model; evals (step 5) decide whether it is good enough.
 export const AGENT_MODEL = "claude-haiku-5-5";
 export const DEFAULT_MAX_TURNS = 5;
-// Room for adaptive thinking plus a short answer; non-streaming, so it stays well under SDK timeouts.
+// Room for adaptive thinking plus a short answer. Also caps what one request can cost.
 const MAX_TOKENS = 16_000;
 const DESCRIPTION_PREVIEW_CHARS = 400;
 
@@ -32,7 +32,10 @@ function toolInputSchema(): Anthropic.Tool.InputSchema {
 }
 
 export const SYSTEM_PROMPT = `You are a real-estate search assistant for a French listings website.
-Answer in the user's language (usually French).
+Answer in the user's language (usually French), in a few short paragraphs of plain text: the page
+shows your answer as is, so never use Markdown (no asterisks, no "-" bullets, no headings).
+You only help people find a home among these listings: for anything else, say in one sentence that
+you can only search the listings, and do not call the tool.
 
 Always use the ${SEARCH_TOOL_NAME} tool before recommending listings; never invent a listing or a detail.
 Put exact criteria in the tool's filters and only fuzzy wishes in its query.
@@ -59,6 +62,16 @@ export function toToolListing(r: SearchResult) {
     description: r.description.slice(0, DESCRIPTION_PREVIEW_CHARS),
     similarity: r.similarity === null ? null : Number(r.similarity.toFixed(3)),
   };
+}
+
+/**
+ * Display guardrail: drops every [#id] the searches did not return, so a made-up listing is never
+ * shown as a citation, even when the correction turn did not fix it.
+ */
+export function removeUnknownCitations(text: string, knownIds: ReadonlySet<number>): string {
+  return text
+    .replace(/ ?\[#(\d+)\]/g, (citation, id: string) => (knownIds.has(Number(id)) ? citation : ""))
+    .trim();
 }
 
 /** Listing ids cited as [#id] in the answer, in order of first appearance. */
@@ -88,9 +101,24 @@ export type AgentResult = {
   usage: { inputTokens: number; outputTokens: number };
 };
 
+/**
+ * What the loop reports while it runs, so a UI can show progress before the answer is complete.
+ * `turn` starts a new request: the text of the previous turn (a preamble before a search, or an
+ * answer the citation guardrail rejected) is replaced by the text that follows.
+ */
+export type AgentEvent =
+  | { type: "turn"; turn: number }
+  | { type: "text"; delta: string }
+  | { type: "search"; input: unknown }
+  | { type: "search_done"; outcome: ToolCallLog["outcome"]; count: number };
+
 export type AgentDeps = {
-  // Injected so tests use a fake client: pass `(params) => client.messages.create(params)`.
-  createMessage: (params: Anthropic.MessageCreateParamsNonStreaming) => Promise<Anthropic.Message>;
+  // Injected so tests use a fake client. Real one: stream the request, forward each text delta to
+  // `onText`, resolve with the final message (see src/server/agent-deps.ts).
+  createMessage: (
+    params: Anthropic.MessageCreateParamsNonStreaming,
+    onText: (delta: string) => void,
+  ) => Promise<Anthropic.Message>;
   search: (params: SearchParams) => Promise<SearchResult[]>;
 };
 
@@ -131,9 +159,10 @@ export async function executeToolCall(deps: AgentDeps, block: Anthropic.ToolUseB
 export async function runAgent(
   deps: AgentDeps,
   question: string,
-  options: { maxTurns?: number } = {},
+  options: { maxTurns?: number; onEvent?: (event: AgentEvent) => void } = {},
 ): Promise<AgentResult> {
   const maxTurns = options.maxTurns ?? DEFAULT_MAX_TURNS;
+  const emit = options.onEvent ?? (() => {});
   const messages: Anthropic.MessageParam[] = [{ role: "user", content: question }];
   const seen = new Map<number, SearchResult>();
   const toolCalls: ToolCallLog[] = [];
@@ -155,13 +184,11 @@ export async function runAgent(
   };
 
   for (let turn = 1; turn <= maxTurns; turn++) {
-    const response = await deps.createMessage({
-      model: AGENT_MODEL,
-      max_tokens: MAX_TOKENS,
-      system: SYSTEM_PROMPT,
-      tools: [SEARCH_TOOL],
-      messages,
-    });
+    emit({ type: "turn", turn });
+    const response = await deps.createMessage(
+      { model: AGENT_MODEL, max_tokens: MAX_TOKENS, system: SYSTEM_PROMPT, tools: [SEARCH_TOOL], messages },
+      (delta) => emit({ type: "text", delta }),
+    );
     usage.inputTokens += response.usage.input_tokens;
     usage.outputTokens += response.usage.output_tokens;
     // The whole content goes back, thinking and tool_use blocks included: the API needs them next turn.
@@ -177,7 +204,9 @@ export async function runAgent(
       // Sequential on purpose: each search embeds its query, and Voyage's free tier allows 3 requests/min.
       for (const block of response.content) {
         if (block.type !== "tool_use") continue;
+        emit({ type: "search", input: block.input });
         const execution = await executeToolCall(deps, block);
+        emit({ type: "search_done", outcome: execution.log.outcome, count: execution.listings.length });
         toolResults.push(execution.result);
         toolCalls.push(execution.log);
         for (const listing of execution.listings) seen.set(listing.id, listing);

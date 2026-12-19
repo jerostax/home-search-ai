@@ -1,0 +1,39 @@
+name: Evals
+
+# Runs the agent on real questions (Claude + Voyage + Neon `dev`) and grades the answers, see
+# ADR 0008. Only when the agent, its tools or the cases change: each run costs about $0.01.
+on:
+  pull_request:
+    paths:
+      - "src/core/**"
+      - "src/server/**"
+      - "evals/**"
+      - "scripts/eval.ts"
+      - ".github/workflows/evals.yml"
+  workflow_dispatch:
+
+# A new push on the same PR cancels the run in progress: only the latest code is worth paying for.
+concurrency:
+  group: evals-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Secrets are not passed to pull requests from forks: skip instead of failing.
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      VOYAGE_API_KEY: ${{ secrets.VOYAGE_API_KEY }}
+      # Pooled URL of the Neon `dev` branch, read only by the evals.
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # The report goes to the run's summary page; the step fails below the threshold.
+      - run: npx tsx scripts/eval.ts

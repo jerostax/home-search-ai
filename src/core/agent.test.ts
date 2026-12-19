@@ -2,10 +2,12 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { describe, expect, it, vi } from "vitest";
 import {
   type AgentDeps,
+  type AgentEvent,
   SEARCH_TOOL,
   SEARCH_TOOL_NAME,
   executeToolCall,
   extractCitedIds,
+  removeUnknownCitations,
   runAgent,
   toToolListing,
 } from "./agent";
@@ -52,11 +54,13 @@ const text = (t: string) => ({ type: "text" as const, text: t });
 function fakeDeps(responses: Anthropic.Message[], search: AgentDeps["search"] = async () => [listing(1)]) {
   const requests: Anthropic.MessageCreateParamsNonStreaming[] = [];
   const deps: AgentDeps = {
-    createMessage: async (params) => {
+    createMessage: async (params, onText) => {
       // Snapshot: the loop keeps pushing to the same messages array.
       requests.push({ ...params, messages: [...params.messages] });
       const next = responses.shift();
       if (!next) throw new Error("No more fake responses");
+      // Like the real stream: each text block reaches onText (in one delta here) before the message resolves.
+      for (const block of next.content) if (block.type === "text") onText(block.text);
       return next;
     },
     search: vi.fn(search),
@@ -81,6 +85,13 @@ describe("SEARCH_TOOL", () => {
 describe("extractCitedIds", () => {
   it("returns [#id] citations in order, without duplicates", () => {
     expect(extractCitedIds("Voici [#12] et [#3], et encore [#12]. Pas #7 ni [7].")).toEqual([12, 3]);
+  });
+});
+
+describe("removeUnknownCitations", () => {
+  it("keeps returned ids and drops the others with their leading space", () => {
+    expect(removeUnknownCitations("Voyez [#1] et [#99].", new Set([1]))).toBe("Voyez [#1] et.");
+    expect(removeUnknownCitations("[#99] seul", new Set())).toBe("seul");
   });
 });
 
@@ -212,6 +223,39 @@ describe("runAgent", () => {
     const result = await runAgent(deps, "Lyon");
     expect(result.status).toBe("truncated");
     expect(deps.search).not.toHaveBeenCalled();
+  });
+
+  it("reports turns, streamed text and searches as events, in order", async () => {
+    const { deps } = fakeDeps([
+      message("tool_use", [text("Je cherche."), toolUse("t1", { city: "Lyon" }), toolUse("t2", { minPrice: -5 })]),
+      message("end_turn", [text("Voici [#1].")]),
+    ]);
+    const events: AgentEvent[] = [];
+    await runAgent(deps, "Lyon", { onEvent: (e) => events.push(e) });
+    expect(events).toEqual([
+      { type: "turn", turn: 1 },
+      { type: "text", delta: "Je cherche." },
+      { type: "search", input: { city: "Lyon" } },
+      { type: "search_done", outcome: "ok", count: 1 },
+      { type: "search", input: { minPrice: -5 } },
+      { type: "search_done", outcome: "invalid", count: 0 },
+      { type: "turn", turn: 2 },
+      { type: "text", delta: "Voici [#1]." },
+    ]);
+  });
+
+  it("starts a new turn for the guardrail correction, so the UI replaces the rejected answer", async () => {
+    const { deps } = fakeDeps([
+      message("tool_use", [toolUse("t1", { city: "Lyon" })]),
+      message("end_turn", [text("Voyez [#99].")]),
+      message("end_turn", [text("Voyez [#1].")]),
+    ]);
+    const events: AgentEvent[] = [];
+    await runAgent(deps, "Lyon", { onEvent: (e) => events.push(e) });
+    expect(events.filter((e) => e.type === "turn" || e.type === "text").slice(-2)).toEqual([
+      { type: "turn", turn: 3 },
+      { type: "text", delta: "Voyez [#1]." },
+    ]);
   });
 
   it("stops on a refusal", async () => {

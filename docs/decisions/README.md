@@ -10,3 +10,4 @@ One short file per technical decision: context, decision, options considered, co
 | [0004](0004-prisma-7-raw-sql-vectors.md) | Prisma 7 with raw SQL for vectors | 2026-12-07 |
 | [0005](0005-voyage-4-lite.md) | Switch embeddings to `voyage-4-lite` | 2026-12-18 |
 | [0006](0006-haiku-5-5-tool-loop.md) | Claude Haiku 5.5 and a hand-written tool-use loop | 2026-12-19 |
+| [0007](0007-ndjson-streaming-chat.md) | Streaming the agent to the UI as NDJSON events | 2026-12-19 |

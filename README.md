@@ -1,24 +1,45 @@
 # home-search-ai
 
 Natural-language search assistant over fictional real estate listings.
-Ask *"bright 3-room flat near the metro, under €600k"* and get matching listings, each answer citing the listings it comes from.
+Describe the home you want in French (*"Un T3 lumineux à Lyon sans ascenseur, moins de 400 000 €"*): Claude turns it into structured searches, and the answer cites only listings those searches returned.
 
-> Work in progress. The demo link and results will be added as the project moves forward.
+**Live demo: [home-search-ai.vercel.app](https://home-search-ai.vercel.app)** (300 fictional listings in 8 French cities, interface in French).
+
+![The answer to "Un T3 lumineux à Lyon sans ascenseur, moins de 400 000 €": the criteria Claude extracted as tags, an answer citing two listings, and their cards](docs/screenshot.png)
 
 ## What it demonstrates
-- **Tool use** with the Claude API: the question becomes structured search calls.
-- **Hybrid retrieval**: SQL filters for hard constraints (price, rooms) plus vector similarity (pgvector) for fuzzy ones ("bright", "quiet").
-- **Structured output** validated with Zod, **streaming** answers, **guardrails** against made-up facts.
-- **Evals** run in CI, with cost and latency tracked per request.
+- **Tool use** with the Claude API: a hand-written loop where Claude Haiku calls a `search_listings` tool; its parameters are validated with Zod and errors go back to the model so it can correct itself ([ADR 0006](docs/decisions/0006-haiku-5-5-tool-loop.md)).
+- **Hybrid retrieval**: SQL filters for hard constraints (city, budget, rooms, "no elevator") plus pgvector cosine similarity for fuzzy wishes ("bright", "quiet") ([ADR 0004](docs/decisions/0004-prisma-7-raw-sql-vectors.md), [ADR 0005](docs/decisions/0005-voyage-4-lite.md)).
+- **Grounded answers**: every `[#id]` the answer cites is checked against the ids the searches returned; an unknown id triggers one correction request, then is removed before display.
+- **Streaming**: the searches, the answer text and the final result reach the page as NDJSON events ([ADR 0007](docs/decisions/0007-ndjson-streaming-chat.md)).
+- **Evals in CI** with cost and latency, graded by code rather than by another LLM ([ADR 0008](docs/decisions/0008-code-graded-evals-in-ci.md)).
+- **A protected public endpoint**: per-visitor and global rate limits counted in Postgres ([ADR 0009](docs/decisions/0009-postgres-rate-limit.md)).
+
+## How a question flows
+1. `POST /api/ask` validates the question (3 to 500 characters), then checks the rate limits, before any paid call.
+2. The agent sends the question and the `search_listings` tool to Claude Haiku 5.5. Claude answers with a tool call: city, budget, rooms, amenities as filters, the fuzzy part as a text query.
+3. The search embeds the text query with Voyage `voyage-4-lite`, filters in SQL and ranks by cosine distance (pgvector on Neon).
+4. Results go back to Claude, which may search again (5 requests at most) or write the answer, citing listings as `[#id]`.
+5. The citation guardrail checks every id; the page shows the criteria of each search, the answer and the cited listings.
+
+## Results
+The 15 eval cases in [`evals/cases.ts`](evals/cases.ts) run the real agent (Claude, Voyage, a development copy of the database) on negations, budgets, rent vs sale, amenities, fuzzy wishes, missing cities, off-topic requests and a prompt injection. Graders read the agent's trace: the filters it searched with and the data of every listing it cites.
+
+| Runs (2026-12-19) | Passed | Latency p50 / p95 | First text p50 | Cost per question |
+|---|---|---|---|---|
+| 2 local + 4 in CI | 15/15 four times, 14/15 twice | 2.8 to 3.2 s / 6.6 to 8.8 s | 1.6 to 1.8 s | $0.0007 to $0.0008 |
+
+The gate is a 90% pass rate plus three critical cases that must always pass (two off-topic refusals and the injected citation), so one flaky case does not fail the job. Two cases have each failed once, in runs where the agent had not changed: `marseille-house-no-pool` (a Markdown dash in the answer) and `unknown-city` (no listings in Grenoble, and the model cited listings from other cities as alternatives instead of only saying so). Removing the "no Markdown" rule from the system prompt drops the affected cases to 0/4, which shows the evals catch a real regression.
 
 ## Stack
-Next.js (TypeScript) on Vercel · Anthropic SDK · Voyage AI embeddings · PostgreSQL + pgvector on Neon · Prisma · Zod · Vitest
+Next.js 16 (TypeScript) on Vercel · Anthropic SDK (Claude Haiku 5.5) · Voyage AI embeddings · PostgreSQL + pgvector on Neon · Prisma 7 · Zod · Vitest · GitHub Actions
 
 ## Project layout
-- `src/core/`: framework-agnostic AI core (pure, tested functions)
+- `src/core/`: framework-agnostic AI core (pure, tested functions): search, embeddings, agent loop, guardrails, evals, rate limit
 - `src/app/`: Next.js UI and the `/api/ask` route
 - `src/server/`: server-only wiring of the core to the real clients (Anthropic, Voyage, Prisma) and the rate limit store
-- `docs/decisions/`: why each technical choice was made
+- `evals/`, `scripts/`: eval cases, and command-line tools to seed, embed, search, ask and run the evals
+- `docs/decisions/`: why each technical choice was made ([index](docs/decisions/README.md))
 
 ## Getting started
 Requires Node.js 24.
@@ -43,9 +64,9 @@ npx tsx scripts/search-listings.ts '{"query":"lumineux et calme","city":"Lyon","
 npx tsx scripts/ask.ts "Un T3 lumineux à Lyon sans ascenseur, moins de 400 000 €"   # needs ANTHROPIC_API_KEY
 ```
 
-Evals (same variables plus `ANTHROPIC_API_KEY`, against the development branch): `npx tsx scripts/eval.ts` runs the 15 cases of `evals/cases.ts` through the real agent, grades each answer by code and prints pass rate, latency and cost; add case ids to run only those. The `Evals` workflow runs them on pull requests that touch the agent (see [ADR 0008](docs/decisions/0008-code-graded-evals-in-ci.md)).
+Evals (same variables plus `ANTHROPIC_API_KEY`, against the development branch): `npx tsx scripts/eval.ts` runs the 15 cases through the real agent, grades each answer by code and prints pass rate, latency and cost; add case ids to run only those. The `Evals` workflow runs them on pull requests that touch the agent.
 
-With the data in place, `npm run dev` serves the chat page: the answer streams in, with the searches Claude ran and the listings it cites. `POST /api/ask` with `{"question": "..."}` returns the same events as NDJSON (see [ADR 0007](docs/decisions/0007-ndjson-streaming-chat.md)). The route allows 10 questions per hour per visitor and 300 per day in total, counted in Postgres; over a limit it answers `429` with `Retry-After` (see [ADR 0009](docs/decisions/0009-postgres-rate-limit.md)).
+With the data in place, `npm run dev` serves the chat page. `POST /api/ask` with `{"question": "..."}` returns the same events as NDJSON. The route allows 10 questions per hour per visitor and 300 per day in total; over a limit it answers `429` with `Retry-After`.
 
 ## License
 MIT. All listings are fictional.

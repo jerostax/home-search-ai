@@ -1,7 +1,9 @@
 import { z } from "zod";
 import { removeUnknownCitations, runAgent } from "@/core/agent";
 import { type ChatEvent, encodeEvent } from "@/core/chat-stream";
+import { checkRateLimit, rateLimitMessage } from "@/core/rate-limit";
 import { createAgentDeps } from "@/server/agent-deps";
+import { postgresRateLimitStore, visitorIdFrom } from "@/server/rate-limit-store";
 
 // A question is a few Claude requests and searches (usually under 20 s); past this, Vercel stops it.
 export const maxDuration = 60;
@@ -18,6 +20,22 @@ export async function POST(request: Request) {
   const parsed = QuestionSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return Response.json({ error: "La question doit faire entre 3 et 500 caractères." }, { status: 400 });
+  }
+
+  // Checked after validation (an invalid question costs nothing) and before any paid call.
+  let decision;
+  try {
+    decision = await checkRateLimit(postgresRateLimitStore, visitorIdFrom(request), new Date());
+  } catch (error) {
+    // Fail closed: without the counters, the demo is unprotected (and the search needs the same database).
+    console.error("Rate limit check failed", error);
+    return Response.json({ error: "Service indisponible. Réessayez dans une minute." }, { status: 503 });
+  }
+  if (!decision.allowed) {
+    return Response.json(
+      { error: rateLimitMessage(decision) },
+      { status: 429, headers: { "Retry-After": String(decision.retryAfterSeconds) } },
+    );
   }
 
   const encoder = new TextEncoder();

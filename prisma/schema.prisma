@@ -58,3 +58,14 @@ enum EnergyClass {
   F
   G
 }
+
+// Rate limit counters of /api/ask (src/core/rate-limit.ts): one row per key and fixed window.
+// key is "global" or "visitor:<sha256 of the IP>"; rows older than two days are deleted.
+model RateLimit {
+  key         String
+  windowStart DateTime @map("window_start")
+  count       Int
+
+  @@id([key, windowStart])
+  @@map("rate_limits")
+}

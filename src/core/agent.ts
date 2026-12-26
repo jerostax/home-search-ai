@@ -5,8 +5,10 @@ import { AMENITIES, type SearchParams, SearchParamsSchema, type SearchResult } f
 // ADR 0006: the cheapest current model; evals (step 5) decide whether it is good enough.
 export const AGENT_MODEL = "claude-haiku-5-5";
 export const DEFAULT_MAX_TURNS = 5;
-// Room for adaptive thinking plus a short answer. Also caps what one request can cost.
-const MAX_TOKENS = 16_000;
+// Room for adaptive thinking plus a short answer. With the two limits around it, caps what one
+// question can cost: the endpoint is public.
+const MAX_TOKENS = 4_000;
+export const MAX_SEARCHES = 6;
 const DESCRIPTION_PREVIEW_CHARS = 400;
 
 export const SEARCH_TOOL_NAME = "search_listings";
@@ -87,8 +89,9 @@ export function extractCitedIds(text: string): number[] {
 
 export type ToolCallLog = {
   input: unknown;
-  // ok: the search ran; invalid: Zod rejected the input; failed: the search threw.
-  outcome: "ok" | "invalid" | "failed" | "unknown_tool";
+  // ok: the search ran; invalid: Zod rejected the input; failed: the search threw; over_limit: not run,
+  // the question already made MAX_SEARCHES calls.
+  outcome: "ok" | "invalid" | "failed" | "unknown_tool" | "over_limit";
   resultIds: number[];
   error?: string;
 };
@@ -129,13 +132,17 @@ export type AgentDeps = {
 
 type ToolExecution = { result: Anthropic.ToolResultBlockParam; log: ToolCallLog; listings: SearchResult[] };
 
-/** Runs one tool_use block. Errors go back to the model as is_error results, never thrown. */
-export async function executeToolCall(deps: AgentDeps, block: Anthropic.ToolUseBlock): Promise<ToolExecution> {
-  const fail = (outcome: ToolCallLog["outcome"], error: string): ToolExecution => ({
+function failedExecution(block: Anthropic.ToolUseBlock, outcome: ToolCallLog["outcome"], error: string): ToolExecution {
+  return {
     result: { type: "tool_result", tool_use_id: block.id, content: error, is_error: true },
     log: { input: block.input, outcome, resultIds: [], error },
     listings: [],
-  });
+  };
+}
+
+/** Runs one tool_use block. Errors go back to the model as is_error results, never thrown. */
+export async function executeToolCall(deps: AgentDeps, block: Anthropic.ToolUseBlock): Promise<ToolExecution> {
+  const fail = (outcome: ToolCallLog["outcome"], error: string) => failedExecution(block, outcome, error);
 
   if (block.name !== SEARCH_TOOL_NAME) return fail("unknown_tool", `Unknown tool "${block.name}".`);
 
@@ -210,7 +217,11 @@ export async function runAgent(
       for (const block of response.content) {
         if (block.type !== "tool_use") continue;
         emit({ type: "search", input: block.input });
-        const execution = await executeToolCall(deps, block);
+        // Every tool_use needs a result, so a call over the limit gets an error instead of being dropped.
+        const execution =
+          toolCalls.length < MAX_SEARCHES
+            ? await executeToolCall(deps, block)
+            : failedExecution(block, "over_limit", "Search limit reached. Answer now with the results you have.");
         emit({ type: "search_done", outcome: execution.log.outcome, count: execution.listings.length });
         toolResults.push(execution.result);
         toolCalls.push(execution.log);

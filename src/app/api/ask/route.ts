@@ -17,6 +17,13 @@ const QuestionSchema = z.object({ question: z.string().trim().min(3).max(500) })
  * status any more, so they travel as an event.
  */
 export async function POST(request: Request) {
+  // Browsers let any site send a text/plain or form POST; JSON needs a CORS preflight, which this route
+  // does not answer. So another site cannot spend its visitors' questions here.
+  const contentType = request.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+  if (contentType !== "application/json") {
+    return Response.json({ error: "Content-Type must be application/json." }, { status: 415 });
+  }
+
   const parsed = QuestionSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return Response.json({ error: "La question doit faire entre 3 et 500 caractères." }, { status: 400 });

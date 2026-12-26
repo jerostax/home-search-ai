@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildBriefs } from "./briefs";
-import { mergeListing, toListingRow } from "./listing-seed";
+import { mergeListing, assertSeedAllowed, toListingRow } from "./listing-seed";
 
 const [brief] = buildBriefs(1, 42);
 const text = {
@@ -37,5 +37,13 @@ describe("toListingRow", () => {
     expect(row).not.toHaveProperty("briefId");
     expect(row).not.toHaveProperty("highlights");
     expect(row).toHaveProperty("postalCode", brief.postalCode);
+  });
+});
+
+describe("assertSeedAllowed", () => {
+  it("refuses to delete existing listings unless --replace is passed", () => {
+    expect(() => assertSeedAllowed("db.example", 300, [])).toThrow("db.example already has 300 listings");
+    expect(() => assertSeedAllowed("db.example", 300, ["--replace"])).not.toThrow();
+    expect(() => assertSeedAllowed("db.example", 0, [])).not.toThrow();
   });
 });

@@ -21,6 +21,7 @@ function fakeStore() {
 
 const rules = {
   visitor: { scope: "visitor", limit: 2, windowMs: 60 * 60 * 1000 },
+  visitorDay: { scope: "visitorDay", limit: 10, windowMs: 24 * 60 * 60 * 1000 },
   global: { scope: "global", limit: 3, windowMs: 24 * 60 * 60 * 1000 },
 } as const;
 
@@ -66,6 +67,21 @@ describe("checkRateLimit", () => {
     });
   });
 
+  it("refuses a visitor over their daily limit without spending the global budget", async () => {
+    const { store, counts } = fakeStore();
+    const dayRules = { ...rules, visitorDay: { ...rules.visitorDay, limit: 2 } };
+    // From midnight UTC, where the hourly and daily windows start at the same instant.
+    for (const hour of ["00", "01"]) {
+      expect(await checkRateLimit(store, "a", at(`2026-12-19T${hour}:00:00Z`), dayRules)).toEqual({ allowed: true });
+    }
+    expect(await checkRateLimit(store, "a", at("2026-12-19T22:00:00Z"), dayRules)).toEqual({
+      allowed: false,
+      scope: "visitorDay",
+      retryAfterSeconds: 2 * 60 * 60,
+    });
+    expect(counts.get("global@2026-12-19T00:00:00.000Z")).toBe(2);
+  });
+
   it("does not spend the global budget on a visitor over their limit", async () => {
     const { store, counts } = fakeStore();
     const now = at("2026-12-19T14:45:00Z");
@@ -86,6 +102,10 @@ describe("rateLimitMessage", () => {
     expect(rateLimitMessage({ allowed: false, scope: "visitor", retryAfterSeconds: 61 })).toBe(
       "Vous avez posé beaucoup de questions. Réessayez dans 2 min.",
     );
+  });
+
+  it("tells a visitor over their daily limit to come back tomorrow", () => {
+    expect(rateLimitMessage({ allowed: false, scope: "visitorDay", retryAfterSeconds: 3600 })).toContain("demain");
   });
 
   it("tells everyone to come back tomorrow when the demo is out of questions", () => {

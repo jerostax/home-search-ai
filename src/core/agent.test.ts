@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   type AgentDeps,
   type AgentEvent,
+  MAX_SEARCHES,
   SEARCH_TOOL,
   SEARCH_TOOL_NAME,
   executeToolCall,
@@ -216,6 +217,16 @@ describe("runAgent", () => {
     const result = await runAgent(deps, "Lyon", { maxTurns: 2 });
     expect(result.status).toBe("max_turns");
     expect(requests).toHaveLength(2);
+  });
+
+  it("stops searching after MAX_SEARCHES calls but still answers every tool call", async () => {
+    const calls = Array.from({ length: MAX_SEARCHES + 2 }, (_, i) => toolUse(`t${i}`, { city: "Lyon" }));
+    const { deps, requests } = fakeDeps([message("tool_use", calls), message("end_turn", [text("Voici [#1].")])]);
+    const result = await runAgent(deps, "Lyon");
+    expect(result.status).toBe("answered");
+    expect(deps.search).toHaveBeenCalledTimes(MAX_SEARCHES);
+    expect(result.toolCalls.filter((c) => c.outcome === "over_limit")).toHaveLength(2);
+    expect(requests[1].messages.at(-1)?.content).toHaveLength(MAX_SEARCHES + 2);
   });
 
   it("never runs the tools of a truncated response", async () => {

@@ -11,6 +11,8 @@ Date: 2026-12-19 · Status: accepted
 - **Visitor = SHA-256 of the client IP** (`x-forwarded-for`, which Vercel overwrites with the real client IP). Counters older than two days are deleted by the first question of each day.
 - **Route**: checked after input validation and before any paid call. Refused → `429` with `Retry-After` and a French message; store unavailable → `503` (fail closed).
 
+**Update 2026-12-26 (security review)**: at 10 per hour, one IP could still take 240 of the 300 daily questions. A third limit, 30 questions per day per visitor, is checked between the two others.
+
 ## Options considered
 - **In-memory counter**: each serverless instance has its own, so the limit is not enforced.
 - **Upstash Redis** (`@upstash/ratelimit`): the standard tool, sliding windows built in, free up to 500K commands/month. One more provider, account and set of keys for a few dozen questions a day.

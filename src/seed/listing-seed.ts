@@ -59,3 +59,10 @@ export function toListingRow(seed: ListingSeed) {
   const { briefId, highlights, ...row } = seed;
   return row;
 }
+
+/** Throws when seeding would delete existing listings and the caller did not pass --replace. */
+export function assertSeedAllowed(host: string, existing: number, args: readonly string[]): void {
+  if (existing > 0 && !args.includes("--replace")) {
+    throw new Error(`${host} already has ${existing} listings. Check the host, then pass --replace to delete them.`);
+  }
+}

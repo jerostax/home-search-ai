@@ -1,14 +1,16 @@
-// Rate limit of the public demo: a per-visitor limit (fairness) and a global daily limit (keeps the
-// demo up: rotating IPs gets around the first one, not the second). Fixed windows, counters kept in a
+// Rate limit of the public demo: hourly and daily limits per visitor (fairness: one visitor cannot use
+// up the day) and a global daily limit (keeps the demo up: rotating IPs gets around the first two, not
+// the third). Fixed windows, counters kept in a
 // shared store because serverless instances share no memory.
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 
-export type RateLimitRule = { scope: "visitor" | "global"; limit: number; windowMs: number };
+export type RateLimitRule = { scope: "visitor" | "visitorDay" | "global"; limit: number; windowMs: number };
 
 export const RATE_LIMITS = {
   visitor: { scope: "visitor", limit: 10, windowMs: HOUR_MS },
+  visitorDay: { scope: "visitorDay", limit: 30, windowMs: DAY_MS },
   global: { scope: "global", limit: 300, windowMs: DAY_MS },
 } as const satisfies Record<string, RateLimitRule>;
 
@@ -37,19 +39,25 @@ function retryAfterSeconds(now: Date, rule: RateLimitRule): number {
 }
 
 /**
- * Counts one question for `visitorId` and says whether it may go through. The visitor counter goes
- * first: a visitor over their limit does not use up the global budget. The first question of a new
+ * Counts one question for `visitorId` and says whether it may go through. The visitor counters
+ * go first: a visitor over a limit does not use up the global budget. The first question of a new
  * global window deletes the expired counters, so cleanup runs about once a day without a cron.
  */
 export async function checkRateLimit(
   store: RateLimitStore,
   visitorId: string,
   now: Date,
-  rules: { visitor: RateLimitRule; global: RateLimitRule } = RATE_LIMITS,
+  rules: Record<keyof typeof RATE_LIMITS, RateLimitRule> = RATE_LIMITS,
 ): Promise<RateLimitDecision> {
   const visitorCount = await store.increment(`visitor:${visitorId}`, windowStart(now, rules.visitor.windowMs));
   if (visitorCount > rules.visitor.limit) {
     return { allowed: false, scope: "visitor", retryAfterSeconds: retryAfterSeconds(now, rules.visitor) };
+  }
+
+  // Its own key: at midnight UTC the hour and the day start together and would share one counter.
+  const visitorDayCount = await store.increment(`visitor-day:${visitorId}`, windowStart(now, rules.visitorDay.windowMs));
+  if (visitorDayCount > rules.visitorDay.limit) {
+    return { allowed: false, scope: "visitorDay", retryAfterSeconds: retryAfterSeconds(now, rules.visitorDay) };
   }
 
   const globalCount = await store.increment("global", windowStart(now, rules.global.windowMs));
@@ -64,6 +72,9 @@ export async function checkRateLimit(
 export function rateLimitMessage(decision: Extract<RateLimitDecision, { allowed: false }>): string {
   if (decision.scope === "global") {
     return "La démo a atteint sa limite de questions pour aujourd'hui. Réessayez demain.";
+  }
+  if (decision.scope === "visitorDay") {
+    return "Vous avez atteint votre limite de questions pour aujourd'hui. Réessayez demain.";
   }
   const minutes = Math.ceil(decision.retryAfterSeconds / 60);
   return `Vous avez posé beaucoup de questions. Réessayez dans ${minutes} min.`;

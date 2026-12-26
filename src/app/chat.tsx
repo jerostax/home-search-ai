@@ -225,7 +225,9 @@ function SearchTrace({ searches }: { searches: Search[] }) {
               ? "en cours…"
               : search.outcome === "ok"
                 ? `${search.count} annonce${search.count === 1 ? "" : "s"}`
-                : "échec, nouvel essai"}
+                : search.outcome === "over_limit"
+                  ? "limite atteinte"
+                  : "échec, nouvel essai"}
           </span>
         </li>
       ))}

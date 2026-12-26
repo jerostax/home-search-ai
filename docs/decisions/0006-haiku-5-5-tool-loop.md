@@ -10,6 +10,8 @@ Step 3 lets Claude turn a free-text question ("un T3 lumineux à Lyon sans ascen
 - Loop written by hand in `src/core/agent.ts` (not the SDK's beta tool runner): at most 5 requests per question, tool inputs validated with the same Zod schema as the search, errors returned to the model as `is_error` results.
 - Guardrail: the answer cites listings as `[#id]`; an id that no search returned triggers one correction request, then is reported in `unknownIds`.
 
+**Update 2026-12-26 (security review)**: `max_tokens` goes from 16,000 to 4,000 per request and a question runs at most 6 searches, so a question written to be expensive cannot drain the monthly budget.
+
 ## Options considered
 - **Claude Sonnet 5.5 / Opus 5.5**: 20x / 40x the price per token. Reconsidered if the evals (step 5) show Haiku misreads criteria (negations, budgets, rent vs sale).
 - **Tool runner** (`client.beta.messages.toolRunner`): less code, but beta, and the point of this step is to own and explain each turn of the loop.

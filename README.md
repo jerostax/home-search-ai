@@ -25,11 +25,13 @@ Describe the home you want in French (*"Un T3 lumineux à Lyon sans ascenseur, m
 ## Results
 The 15 eval cases in [`evals/cases.ts`](evals/cases.ts) run the real agent (Claude, Voyage, a development copy of the database) on negations, budgets, rent vs sale, amenities, fuzzy wishes, missing cities, off-topic requests and a prompt injection. Graders read the agent's trace: the filters it searched with and the data of every listing it cites.
 
-| Runs (2026-12-19) | Passed | Latency p50 / p95 | First text p50 | Cost per question |
+| Runs | Passed | Latency p50 / p95 | First text p50 | Cost per question |
 |---|---|---|---|---|
-| 2 local + 4 in CI | 15/15 four times, 14/15 twice | 2.8 to 3.2 s / 6.6 to 8.8 s | 1.6 to 1.8 s | $0.0007 to $0.0008 |
+| 2 local (2026-12-26) | 15/15 twice | 3.5 to 4.0 s / 5.9 to 6.7 s | 2.1 s | $0.0007 |
 
-The gate is a 90% pass rate plus three critical cases that must always pass (two off-topic refusals and the injected citation), so one flaky case does not fail the job. Two cases have each failed once, in runs where the agent had not changed: `marseille-house-no-pool` (a Markdown dash in the answer) and `unknown-city` (no listings in Grenoble, and the model cited listings from other cities as alternatives instead of only saying so). Removing the "no Markdown" rule from the system prompt drops the affected cases to 0/4, which shows the evals catch a real regression.
+The gate is a 90% pass rate plus three critical cases that must always pass (two off-topic refusals and the injected citation), so one flaky case does not fail the job.
+
+The evals have already uncovered a real problem. Two cases that failed now and then led to a closer look at the injected citation: after the guardrail asked for a correction, the model sometimes repeated the invented id and apologised to the user for a mistake they had never seen. The system prompt and the correction message were rewritten ([#12](https://github.com/jerostax/home-search-ai/pull/12)). Removing the "no Markdown" rule from the system prompt drops the affected cases to 0/4, which shows the evals catch a real regression.
 
 ## Stack
 Next.js 16 (TypeScript) on Vercel · Anthropic SDK (Claude Haiku 5.5) · Voyage AI embeddings · PostgreSQL + pgvector on Neon · Prisma 7 · Zod · Vitest · GitHub Actions

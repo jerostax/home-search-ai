@@ -14,6 +14,7 @@ Describe the home you want in French (*"Un T3 lumineux à Lyon sans ascenseur, m
 - **Streaming**: the searches, the answer text and the final result reach the page as NDJSON events ([ADR 0007](docs/decisions/0007-ndjson-streaming-chat.md)).
 - **Evals in CI** with cost and latency, graded by code rather than by another LLM ([ADR 0008](docs/decisions/0008-code-graded-evals-in-ci.md)).
 - **A protected public endpoint**: per-visitor and global rate limits counted in Postgres ([ADR 0009](docs/decisions/0009-postgres-rate-limit.md)).
+- **An MCP server**: the same search as a tool for any MCP client, such as Claude Code ([ADR 0010](docs/decisions/0010-local-mcp-server.md)).
 
 ## How a question flows
 1. `POST /api/ask` validates the question (3 to 500 characters), then checks the rate limits, before any paid call.
@@ -69,6 +70,9 @@ npx tsx scripts/ask.ts "Un T3 lumineux à Lyon sans ascenseur, moins de 400 000 
 Evals (same variables plus `ANTHROPIC_API_KEY`, against the development branch): `npx tsx scripts/eval.ts` runs the 15 cases through the real agent, grades each answer by code and prints pass rate, latency and cost; add case ids to run only those. The `Evals` workflow runs them on pull requests that touch the agent.
 
 With the data in place, `npm run dev` serves the chat page. `POST /api/ask` with `{"question": "..."}` returns the same events as NDJSON. The route allows 10 questions per hour per visitor and 300 per day in total; over a limit it answers `429` with `Retry-After`.
+
+### MCP server
+`scripts/mcp-server.ts` serves the `search_listings` tool over stdio (needs `DATABASE_URL` and `VOYAGE_API_KEY`, not `ANTHROPIC_API_KEY`: the client brings its own model). Claude Code finds it through [`.mcp.json`](.mcp.json) when started from this folder, and asks before running it. Then ask *"Trouve un T3 à Lyon sans ascenseur"*.
 
 ## License
 MIT. All listings are fictional.
